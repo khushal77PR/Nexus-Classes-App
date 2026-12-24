@@ -54,7 +54,7 @@ jobs:
 
       - name: Extract project ZIP
         run: |
-          unzip Nexus_Classes_Quiz_Master_Android_Project.zip -d app-source
+          unzip Nexus-Classes-Learning-App-Source.zip -d app-source
 
       - name: Build APK
         run: |
