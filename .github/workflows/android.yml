@@ -38,6 +38,20 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Create fixed-date debug certificate
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -v \
+            -keystore ~/.android/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -startdate "2020/01/01 00:00:00" \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Extract project ZIP
         run: |
           unzip Nexus_Classes_Quiz_Master_Android_Project.zip -d app-source
