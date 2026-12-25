@@ -10,37 +10,51 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Set up Java
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. Locate Android SDK
       - name: Locate Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)
+
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
+            echo "ERROR: sdkmanager not found"
             exit 1
           fi
-          echo "SDKMANAGER=$SDKMANAGER" >> $GITHUB_ENV
-          echo "$SDK_ROOT/platform-tools" >> $GITHUB_PATH
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # 4. Install Gradle
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      # 5. Create debug certificate
       - name: Create fixed-date debug certificate
         run: |
           mkdir -p ~/.android
+
           keytool -genkeypair -v \
             -keystore ~/.android/debug.keystore \
             -storepass android \
@@ -52,21 +66,64 @@ jobs:
             -startdate "2020/01/01 00:00:00" \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      # 6. Extract project ZIP
       - name: Extract project ZIP
         run: |
-          unzip Nexus-Classes-Learning-App-Source.zip -d app-source
+          if [ ! -f "Nexus-Classes-Learning-App-Source.zip" ]; then
+            echo "ERROR: Project ZIP file not found"
+            ls -la
+            exit 1
+          fi
 
+          mkdir -p app-source
+
+          unzip -o Nexus-Classes-Learning-App-Source.zip -d app-source
+
+      # 7. Find Android project and build APK
       - name: Build APK
         run: |
-          cd app-source
+          PROJECT_DIR=$(find "$GITHUB_WORKSPACE/app-source" \
+            -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Gradle settings file not found"
+            echo "Extracted project files:"
+            find app-source -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          echo "Android project found at: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          cd "$PROJECT_DIR"
+
           gradle assembleDebug
+
+      # 8. Verify APK
       - name: Verify APK
         run: |
-          APK="app-source/app/build/outputs/apk/debug/app-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK"
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file not found"
+            find "$PROJECT_DIR" -path "*/build/outputs/apk/*" -type f
+            exit 1
+          fi
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            verify --verbose --print-certs "$APK"
+
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            dump badging "$APK"
+
+          echo "APK verification successful!"
+
+      # 9. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Nexus-Classes-APK
-          path: app-source/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
